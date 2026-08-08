@@ -30,7 +30,8 @@ def save_seen(seen_ids):
 
 def send_telegram(message):
     if not TELEGRAM_TOKEN or not CHAT_ID:
-        raise ValueError("TELEGRAM_TOKEN or CHAT_ID is missing in GitHub Secrets!")
+        print("TELEGRAM_TOKEN or CHAT_ID missing.")
+        return
     url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage"
     payload = {
         "chat_id": CHAT_ID,
@@ -38,17 +39,18 @@ def send_telegram(message):
         "parse_mode": "Markdown",
         "disable_web_page_preview": False
     }
-    res = requests.post(url, json=payload)
-    if res.status_code != 200:
-        print(f"Telegram API Error ({res.status_code}): {res.text}")
-        res.raise_for_status()
+    try:
+        res = requests.post(url, json=payload, timeout=10)
+        if res.status_code != 200:
+            print(f"Telegram API Error ({res.status_code}): {res.text}")
+    except Exception as e:
+        print(f"Failed to send Telegram message: {e}")
 
 def fetch_data(url, session):
     try:
         res = session.get(url, headers=HEADERS, timeout=15)
         if res.status_code == 200 and res.text.strip().startswith("{"):
             return res.json()
-        print(f"BSE API returned status {res.status_code} or non-JSON content.")
         return None
     except Exception as e:
         print(f"Error fetching {url}: {e}")
@@ -57,7 +59,6 @@ def fetch_data(url, session):
 def fetch_bse_announcements():
     session = requests.Session()
     
-    # Establish session cookies with BSE
     try:
         session.get("https://www.bseindia.com", headers=HEADERS, timeout=10)
     except Exception as e:
@@ -75,14 +76,13 @@ def fetch_bse_announcements():
         announcements = data.get("Table", []) if data else []
         
     if not announcements:
-        send_telegram("✅ *BOT CONNECTION SUCCESSFUL*\n\nScraper connected, but no new BSE filings found right now.")
+        print("No announcements found on BSE.")
         return
 
     seen_ids = load_seen()
     new_seen = set(seen_ids)
-    sent_count = 0
     
-    for item in reversed(announcements[:5]):
+    for item in reversed(announcements[:10]):
         news_id = str(item.get("NEWSID"))
         if news_id in seen_ids:
             continue
@@ -104,26 +104,8 @@ def fetch_bse_announcements():
         
         send_telegram(msg)
         new_seen.add(news_id)
-        sent_count += 1
         
     save_seen(new_seen)
-
-    if sent_count == 0 and announcements:
-        item = announcements[0]
-        company = item.get("SLONGNAME", "Unknown Company")
-        category = item.get("CATEGORYNAME", "General")
-        headline = item.get("NEWSSUB", "No Subject")
-        pdf_attachment = item.get("ATTACHMENTNAME", "")
-        pdf_url = f"https://www.bseindia.com/xml-data/corpfiling/AttachLive/{pdf_attachment}" if pdf_attachment else "N/A"
-        
-        test_msg = (
-            f"✅ *BOT CONNECTION TEST*\n\n"
-            f"🏢 *Latest Filing:* {company}\n"
-            f"🏷️ *Category:* {category}\n"
-            f"📝 *Headline:* {headline}\n\n"
-            f"📄 [View Filing PDF]({pdf_url})"
-        )
-        send_telegram(test_msg)
 
 if __name__ == "__main__":
     fetch_bse_announcements()
