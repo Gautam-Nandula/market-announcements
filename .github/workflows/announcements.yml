@@ -2,15 +2,15 @@ name: Corporate Announcements Monitor
 
 on:
   schedule:
-    # Runs every 10 minutes during Indian market hours (3:30 AM to 10:30 AM UTC, Mon-Fri)
-    - cron: '*/10 3-10 * * 1-5'
-  workflow_dispatch: # Allows manual trigger anytime from your phone
+    # Runs automatically every 5 minutes, 24/7, all year round
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
 
 jobs:
   run-scraper:
     runs-on: ubuntu-latest
     permissions:
-      contents: write # Allows saving seen announcements history
+      contents: write
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
