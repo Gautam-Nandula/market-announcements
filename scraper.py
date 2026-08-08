@@ -1,6 +1,7 @@
 import os
 import json
 import requests
+from datetime import datetime
 
 TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN")
 CHAT_ID = os.environ.get("CHAT_ID")
@@ -36,20 +37,30 @@ def send_telegram(message):
         "parse_mode": "Markdown",
         "disable_web_page_preview": False
     }
-    requests.post(url, json=payload)
+    res = requests.post(url, json=payload)
+    print(f"Telegram status: {res.status_code}")
 
 def fetch_bse_announcements():
-    url = "https://api.bseindia.com/BseIndiaAPI/api/AnnList/w?pageno=1&strCat=-1&strPrevDate=&strScrip=&strSearch=P&strToDate="
+    today = datetime.now().strftime("%Y%m%d")
+    url = f"https://api.bseindia.com/BseIndiaAPI/api/AnnList/w?pageno=1&strCat=-1&strPrevDate={today}&strScrip=&strSearch=P&strToDate={today}"
     
     try:
         response = requests.get(url, headers=HEADERS, timeout=10)
         data = response.json()
         announcements = data.get("Table", [])
         
+        # Fallback to general feed if today's feed is empty off-hours
+        if not announcements:
+            fallback_url = "https://api.bseindia.com/BseIndiaAPI/api/AnnList/w?pageno=1&strCat=-1&strPrevDate=&strScrip=&strSearch=P&strToDate="
+            response = requests.get(fallback_url, headers=HEADERS, timeout=10)
+            announcements = response.json().get("Table", [])
+            
+        print(f"Fetched {len(announcements)} announcements.")
+        
         seen_ids = load_seen()
         new_seen = set(seen_ids)
         
-        for item in reversed(announcements):
+        for item in reversed(announcements[:5]): # Sends top 5 recent filings
             news_id = str(item.get("NEWSID"))
             if news_id in seen_ids:
                 continue
