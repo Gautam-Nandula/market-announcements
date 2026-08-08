@@ -33,6 +33,7 @@ jobs:
         run: |
           git config --global user.name "github-actions[bot]"
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
+          touch seen_announcements.json
           git add seen_announcements.json
           git commit -m "Update seen announcements history" || exit 0
           git push
