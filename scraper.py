@@ -1,10 +1,19 @@
 import os
 import json
+import io
 import requests
 from datetime import datetime
 
+# Auto-install pypdf if not present
+try:
+    import pypdf
+except ImportError:
+    os.system("pip install pypdf")
+    import pypdf
+
 TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN")
 CHAT_ID = os.environ.get("CHAT_ID")
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
 SEEN_FILE = "seen_announcements.json"
 
 HEADERS = {
@@ -46,6 +55,55 @@ def send_telegram(message):
     except Exception as e:
         print(f"Failed to send Telegram message: {e}")
 
+def extract_pdf_text(pdf_url, session):
+    """Downloads PDF from BSE and extracts first 3 pages of text."""
+    try:
+        res = session.get(pdf_url, headers=HEADERS, timeout=15)
+        if res.status_code == 200:
+            reader = pypdf.PdfReader(io.BytesIO(res.content))
+            extracted = []
+            for i in range(min(3, len(reader.pages))):
+                text = reader.pages[i].extract_text()
+                if text:
+                    extracted.append(text)
+            return "\n".join(extracted)[:3000] # Limit text length for API
+    except Exception as e:
+        print(f"Error reading PDF {pdf_url}: {e}")
+    return ""
+
+def summarize_with_ai(company, headline, category, pdf_text):
+    """Uses Gemini API to classify urgency and summarize key financial/business impact."""
+    if not GEMINI_API_KEY:
+        return "*Urgency:* ⚡ STANDARD\n\n*Key Highlights:*\n• PDF attachment linked below for full review."
+
+    prompt = f"""
+    Analyze this BSE stock market filing and extract key insights:
+    Company: {company}
+    Category: {category}
+    Headline: {headline}
+    Filing Document Text (Extract): {pdf_text if pdf_text else 'No PDF text available'}
+
+    Format your output strictly in Markdown as follows:
+    *Urgency:* [Choose one: 🚨 HIGH PRIORITY | ⚡ MEDIUM | ℹ️ ROUTINE]
+
+    *AI Key Highlights:*
+    • Bullet 1 (Core event or financial metric YoY/QoQ if available)
+    • Bullet 2 (Strategic or operational impact)
+    • Bullet 3 (Actionable takeaway for investors)
+    """
+
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_API_KEY}"
+    payload = {"contents": [{"parts": [{"text": prompt}]}]}
+    
+    try:
+        res = requests.post(url, json=payload, timeout=15)
+        if res.status_code == 200:
+            return res.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
+    except Exception as e:
+        print(f"Gemini API Call Failed: {e}")
+    
+    return "*Urgency:* ⚡ STANDARD\n\n*Key Highlights:*\n• Automated filing alert generated."
+
 def fetch_data(url, session):
     try:
         res = session.get(url, headers=HEADERS, timeout=15)
@@ -58,7 +116,6 @@ def fetch_data(url, session):
 
 def fetch_bse_announcements():
     session = requests.Session()
-    
     try:
         session.get("https://www.bseindia.com", headers=HEADERS, timeout=10)
     except Exception as e:
@@ -82,7 +139,7 @@ def fetch_bse_announcements():
     seen_ids = load_seen()
     new_seen = set(seen_ids)
     
-    for item in reversed(announcements[:10]):
+    for item in reversed(announcements[:5]):
         news_id = str(item.get("NEWSID"))
         if news_id in seen_ids:
             continue
@@ -94,12 +151,18 @@ def fetch_bse_announcements():
         
         pdf_url = f"https://www.bseindia.com/xml-data/corpfiling/AttachLive/{pdf_attachment}" if pdf_attachment else "N/A"
         
+        # Extract text from PDF if available
+        pdf_text = extract_pdf_text(pdf_url, session) if pdf_attachment else ""
+        
+        # Run AI analysis
+        ai_summary = summarize_with_ai(company, headline, category, pdf_text)
+        
         msg = (
-            f"⚡ *NEW EXCHANGE FILING*\n\n"
-            f"🏢 *Company:* {company}\n"
+            f"🏢 *{company}*\n"
             f"🏷️ *Category:* {category}\n"
             f"📝 *Headline:* {headline}\n\n"
-            f"📄 [View Filing PDF]({pdf_url})"
+            f"{ai_summary}\n\n"
+            f"📄 [View Full PDF Filing]({pdf_url})"
         )
         
         send_telegram(msg)
